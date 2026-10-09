@@ -1,7 +1,7 @@
 """Per cell, the best route valid under the current road-walk rules, from the given run folders (first = preferred
 on ties). Routes over a closed segment (every closures file vertmaxxer ships: the 9D stretch at Breakneck, abandoned
 ways, private property, ...) are dropped."""
-import glob, json, os, re, shutil, sys
+import glob, hashlib, json, os, re, shutil, sys
 import numpy as np
 from vertmaxxer.core import CLOSURES_DIR as CLOSURES
 flags = {a for a in sys.argv[1:] if a.startswith("--")}
@@ -21,7 +21,8 @@ ab_nodes = json.load(open(NODES_FILE)) if os.path.exists(NODES_FILE) else json.l
 missing = sorted({n for p in ab_pairs for n in p} - {int(k) for k in ab_nodes})
 if missing:
     from vertmaxxer.core import _overpass
-    got = _overpass(f"[out:json][timeout:120];node(id:{','.join(map(str, missing))});out;", "closure_nodes")
+    tag = hashlib.sha1(",".join(map(str, missing)).encode()).hexdigest()[:10]  # a new closure is a new query
+    got = _overpass(f"[out:json][timeout:120];node(id:{','.join(map(str, missing))});out;", f"closure_nodes_{tag}")
     ab_nodes.update({str(e["id"]): [e["lat"], e["lon"]] for e in got["elements"]})
     json.dump(ab_nodes, open(NODES_FILE, "w"))
 ab_mids = np.array([[(ab_nodes[str(a)][0] + ab_nodes[str(b)][0]) / 2, (ab_nodes[str(a)][1] + ab_nodes[str(b)][1]) / 2] for a, b in ab_pairs])

@@ -157,7 +157,7 @@ for slug in ORDER:
         for i, o in enumerate(out_cells):
             if o["t"] != t:
                 continue
-            fits = [f for f in found if o["mi"] - 1.0 <= f["dist"] <= o["mi"] + 0.006]
+            fits = [f for f in found if o["mi"] - 1.0 <= f["dist"] <= o["mi"] + 0.015]  # rounding (as merge_best)
             if not fits:
                 if "none" not in o:
                     out_cells[i] = dict(t=o["t"], b=o["b"], mi=o["mi"], key=o["key"], none=True)

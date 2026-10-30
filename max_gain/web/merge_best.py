@@ -66,6 +66,7 @@ def uses_closed(gpx):
     d = np.hypot((pts[None, :, 0] - mids[:, None, 0]) * 110540, (pts[None, :, 1] - mids[:, None, 1]) * 83000).min(1)
     return (d < 8).sum() >= 3
 
+OVER_MI = 0.015  # a route may read this far over its row's distance: solver and stored-distance rounding (as build2)
 EXCLUDED_END_ROADS = {"Mount Washington Auto Road", "Breakneck Road"}  # one-way routes may not end on these
 sites = sorted({p.split("/")[-3] for s in srcs for p in glob.glob(f"{s}/*/cells/*.json")})
 dropped = 0
@@ -77,8 +78,9 @@ for site in sites:
         if net:
             shutil.copy(f"{net}/{site}/{f}", f"{out}/{site}/{f}")
     keys = sorted({os.path.basename(p) for s in srcs for p in glob.glob(f"{s}/{site}/cells/*.json")})
+    valid = {}  # cell file -> [(run, cell)] that pass the closure and end checks
     for k in keys:
-        best = None
+        valid[k] = []
         for s in srcs:
             p = f"{s}/{site}/cells/{k}"
             if not os.path.exists(p):
@@ -88,6 +90,10 @@ for site in sites:
                                     or c.get("end", "").split(" at ")[-1] in EXCLUDED_END_ROADS):
                 dropped += 1
                 continue
+            valid[k].append((s, c))
+    for k in keys:
+        best = None
+        for s, c in valid[k]:
             g = -1 if "none" in c else c["gain_ft"]
             if LOWEST and g >= 0:
                 g = -g  # flatter is better
@@ -98,6 +104,23 @@ for site in sites:
         if best is None:
             continue
         g, s, c = best
+        if not LOWEST:
+            # The page shows a row's route only if it's within a mile under the row's distance: take the best that
+            # fits, from any row of the shape (a route found for a longer row can be the best for a shorter one).
+            fits = lambda x: "none" not in x and x["budget_mi"] - 1.0 <= x["dist_mi"] <= x["budget_mi"] + OVER_MI
+            budget = next(x for _, x in valid[k])["budget_mi"]
+            cands = [(x["gain_ft"], r, x) for kk, xs in valid.items() for r, x in xs
+                     if "none" not in x and x["topology"] == c["topology"] and budget - 1.0 <= x["dist_mi"] <= budget + OVER_MI]
+            if cands and not (fits(c) and c["gain_ft"] >= max(cands, key=lambda t: t[0])[0]):
+                g, s, x = max(cands, key=lambda t: t[0])
+                if x is not c:  # another row's route: relabeled for this row, not proven optimal for it
+                    gpx = f"gpx/{site}_{os.path.splitext(k)[0]}.gpx"
+                    shutil.copy(f"{s}/{site}/{x['gpx']}", f"{out}/{site}/{gpx}")
+                    c = dict(x, label=c["label"], budget_mi=budget, proven=x["proven"] and x["budget_mi"] == budget,
+                             gpx=gpx, file=os.path.basename(gpx))
+                    json.dump(c, open(f"{out}/{site}/cells/{k}", "w"))
+                    continue
+                c = x
         json.dump(c, open(f"{out}/{site}/cells/{k}", "w"))
         if "none" not in c:
             shutil.copy(f"{s}/{site}/{c['gpx']}", f"{out}/{site}/{c['gpx']}")

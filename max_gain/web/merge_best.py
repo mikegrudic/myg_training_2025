@@ -25,7 +25,28 @@ if missing:
     got = _overpass(f"[out:json][timeout:120];node(id:{','.join(map(str, missing))});out;", f"closure_nodes_{tag}")
     ab_nodes.update({str(e["id"]): [e["lat"], e["lon"]] for e in got["elements"]})
     json.dump(ab_nodes, open(NODES_FILE, "w"))
-ab_mids = np.array([[(ab_nodes[str(a)][0] + ab_nodes[str(b)][0]) / 2, (ab_nodes[str(a)][1] + ab_nodes[str(b)][1]) / 2] for a, b in ab_pairs])
+ab_ends = np.array([[ab_nodes[str(a)], ab_nodes[str(b)]] for a, b in ab_pairs])  # (segment, end, lat/lon)
+M_PER_DEG = np.array([110540.0, 83000.0])
+
+
+def runs_closed(pts, near_m=3.0, off_m=4.0):
+    """Whether the track runs a closed segment end to end: within near_m of both its ends and within off_m of the
+    line between them all the way (passing the junction where a closed way starts, or crossing one, doesn't)."""
+    step = np.hypot(*(np.diff(pts, axis=0) * M_PER_DEG).T)  # filled in to 2 m apart, however the GPX was sampled
+    pts = np.vstack([pts[i] + np.outer(np.arange(n) / n, pts[i + 1] - pts[i])
+                     for i, n in enumerate(np.maximum(1, np.ceil(step / 2.0)).astype(int))] + [pts[-1:]])
+    lo, hi = pts.min(0) - 0.0005, pts.max(0) + 0.0005
+    for A, B in ab_ends[((ab_ends >= lo) & (ab_ends <= hi)).all(axis=(1, 2))]:
+        ia = np.flatnonzero(np.hypot(*((pts - A) * M_PER_DEG).T) < near_m)
+        ib = np.flatnonzero(np.hypot(*((pts - B) * M_PER_DEG).T) < near_m)
+        AB = (B - A) * M_PER_DEG
+        for i in ia:
+            for j in ib:
+                Q = (pts[min(i, j):max(i, j) + 1] - A) * M_PER_DEG
+                t = np.clip(Q @ AB / max(AB @ AB, 1e-9), 0, 1)
+                if np.hypot(*(Q - t[:, None] * AB).T).max() <= off_m:
+                    return True
+    return False
 
 SCHOOL = np.array([[41.4192, -73.9423], [41.41929, -73.94202]])  # Manitou School's drive off 9D (road runs)
 # The steep climbs out of the Foundry Preserve (road runs).
@@ -38,11 +59,8 @@ def uses_closed(gpx):
     pts = np.array(re.findall(r'lat="([-\d.]+)" lon="([-\d.]+)"', open(gpx).read()), float)
     if ROAD_RUNS and (np.hypot((pts[None, :, 0] - SCHOOL[:, None, 0]) * 110540, (pts[None, :, 1] - SCHOOL[:, None, 1]) * 83000).min(1) < 8).any():
         return True
-    near = (np.abs(pts[:, None, 0] - ab_mids[None, :, 0]) < 0.001) & (np.abs(pts[:, None, 1] - ab_mids[None, :, 1]) < 0.0013)
-    if near.any():
-        d = np.hypot((pts[None, :, 0] - ab_mids[:, None, 0]) * 110540, (pts[None, :, 1] - ab_mids[:, None, 1]) * 80000).min(1)
-        if (d < 8).sum() >= 2:
-            return True
+    if runs_closed(pts):
+        return True
     if not ((np.abs(pts[:, 0] - 41.443) < 0.01) & (np.abs(pts[:, 1] + 73.977) < 0.01)).any():
         return False
     d = np.hypot((pts[None, :, 0] - mids[:, None, 0]) * 110540, (pts[None, :, 1] - mids[:, None, 1]) * 83000).min(1)

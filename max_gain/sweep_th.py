@@ -44,7 +44,7 @@ TRAILHEADS = {
     "giant-ridge": ("Giant Mountain Ridge Trail", "Adirondacks, Keene, NY", (44.13816, -73.74371)),
     "cold-spring-bandstand": ("Cold Spring waterfront bandstand", "Cold Spring, NY", (41.41602, -73.96122)),
     "fishkill-ridge": ("Fishkill Ridge Trailhead", "Beacon, NY", (41.50780, -73.92846)),
-    "storm-king": ("Storm King, Highlands Trail parking", "Cornwall, NY", (41.43976, -74.00688)),
+    "storm-king": ("Storm King, Esty & Hellie Stowell Trailhead", "Cornwall, NY", (41.43976, -74.00688)),
     "adk-loj": ("Adirondak Loj (High Peaks Information Center)", "Adirondacks, Lake Placid, NY", (44.18287, -73.96307)),
     "garden": ("The Garden trailhead", "Adirondacks, Keene Valley, NY", (44.18904, -73.81595)),
     "rooster-comb": ("Rooster Comb trailhead", "Adirondacks, Keene Valley, NY", (44.18550, -73.78671)),

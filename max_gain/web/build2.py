@@ -117,7 +117,8 @@ os.makedirs(f"{PAGE}/routes", exist_ok=True)
 sites = []
 for slug in ORDER:
     title, place, th = TRAILHEADS[slug]
-    net = json.load(open(f"{SITES}/{slug}/network_p2p.json"))["edges"]
+    net_json = json.load(open(f"{SITES}/{slug}/network_p2p.json"))
+    net, run_title = net_json["edges"], net_json.get("title", title)  # the start's name when the routes were run
     out_cells, routes, zmax = [], {}, 0
     peaks = site_peaks(net, PEAK_REGION[slug]) if slug in PEAK_REGION else []
     for p in sorted(glob.glob(f"{SITES}/{slug}/cells/*.json")):
@@ -140,7 +141,7 @@ for slug in ORDER:
         o.update(
             dist=c["dist_mi"], gain=c["gain_ft"], raw=c["gain_raw_ft"], proven=c["proven"], details=c["details"],
             high=c["high_ft"], legs=merge_legs(c["legs"]), solve=c["solve_s"], file=c["file"],
-            gpxname=re.search(r"<name>(.*?)</name>", text).group(1),
+            gpxname=re.sub(f"^{re.escape(run_title)}", title.replace("\\", r"\\"), re.search(r"<name>(.*?)</name>", text).group(1)),
             line=encode_pairs(thin_line(c["line"], 6.0), 1e5),
             profile=encode_pairs([(d, z / 100) for d, z in c["profile"]], 100),
         )

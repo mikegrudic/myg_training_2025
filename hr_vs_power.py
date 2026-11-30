@@ -16,7 +16,7 @@ CMAP_MONTHS = 12
 def make_hr_vs_power_plot(time_minutes: float, most_efficient=False):
     rides = sorted(glob("rides/*.fit") + glob("rides/heat/*.fit"), key=os.path.basename)
     fig, ax = plt.subplots()
-    t0 = datetime(2025, 11, 3).date()
+    t0 = datetime(2026, 11, 22).date()
     ts = []
     mean_hrs = []
     mean_powers = []
@@ -78,7 +78,10 @@ def make_hr_vs_power_plot(time_minutes: float, most_efficient=False):
             marker = "s"
             size = 20
             edgec = None
+        if dt.days <= 0:
+            edgec="black"
 
+        if(dt.days >= 0): print(dt.days)
         ax.scatter(
             [hr_mean],
             [power_mean],
@@ -86,9 +89,9 @@ def make_hr_vs_power_plot(time_minutes: float, most_efficient=False):
             marker=marker,
             s=size,
             edgecolor=edgec,
-            color=cmap(dt.days / 30 / CMAP_MONTHS),
+            color=(cmap(dt.days / 30 / CMAP_MONTHS) if dt.days >= 0 else 'grey'),
             zorder=dt.days,
-            alpha=1,
+            alpha=(1 if dt.days >= 0 else 0.3),
         )
         ts.append(dt.days / 7 / 30)
         mean_hrs.append(hr_mean)
@@ -116,9 +119,9 @@ def make_hr_vs_power_plot(time_minutes: float, most_efficient=False):
     model_residuals = lambda x: (model(x, mean_hrs, ts) - mean_powers)[cut]
     for fit_order in (0, 1):
         fit = least_squares(model_residuals, np.ones(fit_order + 4))
-        print(fit.fun.std())
+#        print(fit.fun.std())
     fit = fit.x
-    print(fit[2], fit[2] * logistic_func(np.polyval(fit[3:], 4)))
+#    print(fit[2], fit[2] * logistic_func(np.polyval(fit[3:], 4)))
 
     # for t in range(1, 7):
     #     hr_plot = np.array([0, 200])

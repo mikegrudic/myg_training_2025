@@ -1,4 +1,4 @@
-"""Cumulative elevation gain for the year from Garmin Connect, outdoor on-foot activities only.
+"""Cumulative elevation gain for the year from Garmin Connect, by sport, outdoor total, and overall total.
 
 Plots cumulative gain vs date against the Kármán line (100 km, the edge of space).
 
@@ -26,10 +26,25 @@ from matplotlib.ticker import FuncFormatter
 KARMAN_M = 100_000
 M_PER_UNIT = {"m": 1.0, "ft": 0.3048}
 
-# Garmin typeKeys for outdoor activities on foot; treadmill, stairs, and indoor types are deliberately absent.
-FOOT_TYPES = {
-    "running", "trail_running", "street_running", "track_running", "ultra_run", "obstacle_run",
-    "hiking", "walking", "casual_walking", "speed_walking", "rucking", "mountaineering", "snow_shoe_ws",
+# Garmin typeKeys for outdoor activities under your own power. Treadmill, stairs, indoor cycling, and e-bikes are
+# deliberately absent.
+OUTDOOR = {
+    "On foot": {
+        "running", "trail_running", "street_running", "track_running", "ultra_run", "obstacle_run",
+        "hiking", "walking", "casual_walking", "speed_walking", "rucking", "mountaineering", "snow_shoe_ws",
+    },
+    "Cycling (Outdoor)": {
+        "cycling", "road_biking", "gravel_cycling", "mountain_biking", "cyclocross", "track_cycling",
+        "recumbent_cycling", "hand_cycling", "bmx",
+    },
+}
+VIRTUAL = {"virtual_ride"}  # simulated gain (Zwift etc.), kept as its own curve
+STYLE = {  # name: (color, linewidth)
+    "On foot": ("#2a78d6", 1.2),
+    "Cycling (Outdoor)": ("#eb6834", 1.2),
+    "Cycling (Virtual)": ("#1baf7a", 1.2),
+    "Outdoor total": ("#898781", 1.5),
+    "Total": ("k", 1.5),
 }
 
 
@@ -61,9 +76,23 @@ def fetch_activities(client: GarminPersonalApiClient, year: int) -> list[dict]:
         acts += new
 
 
-def is_outdoor_on_foot(a: dict) -> bool:
+def sport_of(a: dict) -> str | None:
+    t = a["activityType"]["typeKey"]
+    if t in VIRTUAL:
+        return "Cycling (Virtual)"
     # Requiring a GPS start also drops manual entries and indoor recordings mislabeled as outdoor types.
-    return a["activityType"]["typeKey"] in FOOT_TYPES and a.get("startLatitude") is not None
+    if a.get("startLatitude") is None:
+        return None
+    return next((name for name, types in OUTDOOR.items() if t in types), None)
+
+
+def cumulative(acts: list[dict], per_m: float) -> tuple[list[datetime], list[float]]:
+    times, cum, total = [], [], 0.0
+    for a in acts:
+        total += (a.get("elevationGain") or 0) * per_m  # Garmin reports meters
+        times.append(datetime.fromisoformat(a["startTimeLocal"]))
+        cum.append(total)
+    return times, cum
 
 
 def main():
@@ -77,51 +106,59 @@ def main():
     with connect() as client:
         units = args.units or profile_units(client)
         acts = sorted(
-            (a for a in fetch_activities(client, args.year) if is_outdoor_on_foot(a)),
+            (a for a in fetch_activities(client, args.year) if sport_of(a)),
             key=lambda a: a["startTimeLocal"],
         )
 
     per_m = 1 / M_PER_UNIT[units]
     karman = KARMAN_M * per_m
-    times = [datetime.fromisoformat(a["startTimeLocal"]) for a in acts]
-    cum, total = [], 0.0
-    for a in acts:
-        total += (a.get("elevationGain") or 0) * per_m  # Garmin reports meters
-        cum.append(total)
+    groups = {name: [a for a in acts if sport_of(a) == name] for name in [*OUTDOOR, "Cycling (Virtual)"]}
+    groups["Outdoor total"] = [a for a in acts if sport_of(a) in OUTDOOR]
+    groups["Total"] = acts
+    series = {name: cumulative(g, per_m) for name, g in groups.items()}
 
-    print(f"{args.year}: {len(acts)} outdoor on-foot activities, {total:,.0f} {units} gain")
-    if total >= karman:
-        print(f"Past the Kármán line by {total - karman:,.0f} {units}")
-    else:
-        print(f"{karman - total:,.0f} {units} short of the Kármán line ({karman:,.0f} {units})")
-        days_left = (date(args.year, 12, 31) - date.today()).days + 1
-        if 0 < days_left <= 366:
-            print(f"Needs {(karman - total) / days_left * 7:,.0f} {units}/week through Dec 31")
+    days_left = (date(args.year, 12, 31) - date.today()).days + 1
+    for name, (_, cum) in series.items():
+        total = cum[-1] if cum else 0.0
+        line = f"{name}: {len(groups[name])} activities, {total:,.0f} {units}"
+        if total >= karman:
+            line += f", past the Kármán line by {total - karman:,.0f}"
+        else:
+            line += f", {karman - total:,.0f} short of the Kármán line"
+            if 0 < days_left <= 366:
+                line += f" ({(karman - total) / days_left * 7:,.0f} {units}/week through Dec 31)"
+        print(line)
 
-    # Step curve from Jan 1 at zero through the last activity, held flat to today (or year end).
+    # Step curves from Jan 1 at zero through the last activity, held flat to today (or year end).
     year_start, year_end = datetime(args.year, 1, 1), datetime(args.year + 1, 1, 1)
-    x = [year_start] + times + [min(datetime.now(), year_end)]
-    y = [0.0] + cum + [total]
-
+    now = min(datetime.now(), year_end)
     label = r"K\'arm\'an line (100 km)" if plt.rcParams["text.usetex"] else "Kármán line (100 km)"
 
     fig, ax = plt.subplots(figsize=(5, 5))
     ax.set_box_aspect(1)
-    ax.step(x, y, where="post", color="k", lw=1.5)
     ax.axhline(karman, ls="--", lw=1.2, color="#52514e")
     ax.text(year_start, karman, " " + label, va="bottom", ha="left", color="#52514e")
-    ax.plot(x[-1], total, "o", ms=4, color="k")
-    ax.annotate(f"{total / 1000:.0f}k {units}", (x[-1], total), xytext=(-6, 6), textcoords="offset points",
-                ha="right", va="bottom", color="#0b0b0b")
+    top = karman
+    for name, (times, cum) in series.items():
+        total = cum[-1] if cum else 0.0
+        top = max(top, total)
+        x, y = [year_start] + times + [now], [0.0] + cum + [total]
+        color, lw = STYLE[name]
+        ax.step(x, y, where="post", color=color, lw=lw, label=f"{name} ({total / 1000:.0f}k)")
+        ax.plot(x[-1], total, "o", ms=4, color=color)
 
     ax.set_xlim(year_start, year_end)
-    ax.set_ylim(0, max(total, karman) * 1.1)
+    ax.set_ylim(0, top * 1.1)
     ax.xaxis.set_major_locator(mdates.MonthLocator())
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v / 1000:.0f}k"))
     ax.set_ylabel(f"Cumulative elevation gain ({units})")
     ax.grid(axis="y", color="#e1e0d9", lw=0.6)
     ax.set_axisbelow(True)
+    # Legend reads top to bottom in the same order the curves end.
+    finals = [cum[-1] if cum else 0.0 for _, cum in series.values()]
+    entries = sorted(zip(finals, *ax.get_legend_handles_labels()), key=lambda e: -e[0])
+    ax.legend([h for _, h, _ in entries], [l for _, _, l in entries], loc="upper left")
 
     fig.tight_layout()
     fig.savefig(out)

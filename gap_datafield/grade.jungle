@@ -1,0 +1,4 @@
+project.manifest = variants/grade/manifest.xml
+project.typecheck = 0
+base.sourcePath = source;variants/grade
+base.resourcePath = resources;variants/grade/resources

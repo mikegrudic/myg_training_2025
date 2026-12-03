@@ -1,0 +1,4 @@
+project.manifest = variants/roll/manifest.xml
+project.typecheck = 0
+base.sourcePath = source;variants/roll
+base.resourcePath = resources;variants/roll/resources

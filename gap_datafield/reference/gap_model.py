@@ -1,0 +1,182 @@
+"""Python twin of source/GapModel.mc. Keep the two in sync: this is where the
+algorithm is tested and tuned, since Monkey C can only be exercised in the
+Connect IQ simulator.
+
+Grade-adjusted distance is accumulated as sum(f(grade) * dd); GAP speed is that
+divided by timer time. Grade is a least-squares slope of altitude vs distance
+over a trailing distance window that never reaches back past the last lap
+press, so repeats don't mix in the turnaround or the jog back down. Altitude from
+the first SETTLE_SEC of a lap is ignored, since barometric lag carries the
+turnaround into it; distance covered before the window spans MIN_SPAN_M is
+held and credited at the first grade estimate.
+
+Run GAP accumulates everything credited to any lap. Distance still pending
+when a lap ends goes to the run at the last known grade.
+"""
+
+# Garmin's GAP factor on a 1%-grade grid from G0. Fit to the per-second GAP
+# speed an Enduro 3 records (undocumented FIT record field 140, mm/s) over 136
+# runs: per-1%-bin medians of GAP speed / speed on steady-grade seconds, fit
+# with a quintic weighted by each bin's bootstrap-over-runs standard error, and
+# tabulated over the range of the bins (fit_garmin_curve.py regenerates it).
+# Past the ends, factor() extrapolates linearly.
+G0 = -24.0
+F = [
+    1.0370, 1.0157, 0.9955, 0.9767, 0.9594, 0.9439, 0.9303, 0.9186, 0.9089, 0.9012,
+    0.8954, 0.8916, 0.8896, 0.8895, 0.8910, 0.8943, 0.8991, 0.9056, 0.9136, 0.9232,
+    0.9345, 0.9475, 0.9625, 0.9795, 0.9989, 1.0210, 1.0462, 1.0750, 1.1080, 1.1458,
+    1.1892, 1.2391, 1.2965, 1.3623, 1.4380, 1.5247, 1.6241, 1.7377, 1.8673,
+]
+
+
+def factor(grade_pct):
+    """Linear interpolation on the grid, linear extrapolation past its ends."""
+    u = grade_pct - G0
+    n = len(F)
+    if u <= 0:
+        return F[0] + (F[1] - F[0]) * u
+    if u >= n - 1:
+        return F[n - 1] + (F[n - 1] - F[n - 2]) * (u - (n - 1))
+    i = int(u)
+    return F[i] + (F[i + 1] - F[i]) * (u - i)
+
+
+class GapModel:
+    GRADE_WINDOW_M = 50.0
+    MIN_SPAN_M = 35.0
+    SETTLE_SEC = 10.0
+    MIN_STEP_M = 1.0  # don't stack grade samples while standing still
+    MAX_GRADE = 40.0
+    ROLL_SEC = 30.0
+    BUF = 64  # > GRADE_WINDOW_M / MIN_STEP_M
+    ROLL_BUF = 128  # > ROLL_SEC at 1 Hz
+
+    def __init__(self, grade_window_m=None, min_span_m=None, roll_sec=None, settle_sec=None):
+        if grade_window_m is not None:
+            self.GRADE_WINDOW_M = grade_window_m
+        if min_span_m is not None:
+            self.MIN_SPAN_M = min_span_m
+        if roll_sec is not None:
+            self.ROLL_SEC = roll_sec
+        if settle_sec is not None:
+            self.SETTLE_SEC = settle_sec
+        self.buf_d = [0.0] * self.BUF
+        self.buf_a = [0.0] * self.BUF
+        self.roll_t = [0.0] * self.ROLL_BUF
+        self.roll_e = [0.0] * self.ROLL_BUF
+        self.reset()
+
+    def reset(self):
+        self.has_last = False
+        self.last_t = 0
+        self.last_d = 0.0
+        self.run_t = 0.0
+        self.run_e = 0.0
+        self.last_grade = None
+        self.pend_t = 0.0
+        self.pend_d = 0.0
+        self.lap()
+
+    def lap(self):
+        if self.pend_t > 0:
+            g = 0.0 if self.last_grade is None else self.last_grade
+            self.run_t += self.pend_t
+            self.run_e += self.pend_d * factor(g)
+        self.lap_t = 0.0
+        self.lap_e = 0.0
+        self.pend_t = 0.0
+        self.pend_d = 0.0
+        self.since_lap = 0.0
+        self.grade = None
+        self.buf_head = 0  # index of the next write
+        self.buf_n = 0
+        self.roll_head = 0
+        self.roll_n = 0
+
+    def update(self, timer_ms, dist, alt):
+        if timer_ms is None or dist is None or alt is None:
+            return
+        if not self.has_last:
+            self.has_last = True
+            self.last_t, self.last_d = timer_ms, dist
+            return
+        dt = (timer_ms - self.last_t) / 1000.0
+        dd = max(dist - self.last_d, 0.0)
+        self.last_t, self.last_d = timer_ms, dist
+        if dt <= 0:
+            return  # timer stopped
+        self.since_lap += dt
+
+        if self.since_lap >= self.SETTLE_SEC:
+            newest = self.buf_d[(self.buf_head - 1) % self.BUF]
+            if self.buf_n == 0 or dist - newest >= self.MIN_STEP_M:
+                self._push(dist, alt)
+
+        g = self._fit_grade(dist)
+        if g is None:
+            self.pend_t += dt
+            self.pend_d += dd
+            return
+        self.grade = g
+        self.last_grade = g
+        t = self.pend_t + dt
+        e = (self.pend_d + dd) * factor(g)
+        self.pend_t = 0.0
+        self.pend_d = 0.0
+        self.lap_t += t
+        self.lap_e += e
+        self.run_t += t
+        self.run_e += e
+        self.roll_t[self.roll_head] = t
+        self.roll_e[self.roll_head] = e
+        self.roll_head = (self.roll_head + 1) % self.ROLL_BUF
+        self.roll_n = min(self.roll_n + 1, self.ROLL_BUF)
+
+    def _push(self, d, a):
+        self.buf_d[self.buf_head] = d
+        self.buf_a[self.buf_head] = a
+        self.buf_head = (self.buf_head + 1) % self.BUF
+        self.buf_n = min(self.buf_n + 1, self.BUF)
+
+    def _fit_grade(self, dnow):
+        lo = dnow - self.GRADE_WINDOW_M
+        n = 0
+        sd = sa = 0.0
+        dmin = dnow
+        for k in range(self.buf_n):
+            i = (self.buf_head - 1 - k) % self.BUF
+            d = self.buf_d[i]
+            if d < lo:
+                break
+            n += 1
+            sd += d
+            sa += self.buf_a[i]
+            dmin = d
+        if n < 3 or dnow - dmin < self.MIN_SPAN_M:
+            return None
+        md, ma = sd / n, sa / n
+        sdd = sda = 0.0
+        for k in range(n):
+            i = (self.buf_head - 1 - k) % self.BUF
+            x = self.buf_d[i] - md
+            sdd += x * x
+            sda += x * (self.buf_a[i] - ma)
+        g = 100.0 * sda / sdd
+        return max(-self.MAX_GRADE, min(self.MAX_GRADE, g))
+
+    def lap_speed(self):
+        """Lap GAP as a flat-equivalent speed (m/s), or None before the first grade estimate."""
+        return self.lap_e / self.lap_t if self.lap_t > 0 else None
+
+    def run_speed(self):
+        return self.run_e / self.run_t if self.run_t > 0 else None
+
+    def roll_speed(self):
+        t = e = 0.0
+        for k in range(self.roll_n):
+            i = (self.roll_head - 1 - k) % self.ROLL_BUF
+            t += self.roll_t[i]
+            e += self.roll_e[i]
+            if t >= self.ROLL_SEC:
+                break
+        return e / t if t > 0 else None

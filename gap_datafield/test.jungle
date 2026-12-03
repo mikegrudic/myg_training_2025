@@ -1,0 +1,5 @@
+# Unit-test build: monkeyc --unit-test -f test.jungle ...
+project.manifest = variants/lap/manifest.xml
+project.typecheck = 0
+base.sourcePath = source;variants/lap;test
+base.resourcePath = resources;variants/lap/resources

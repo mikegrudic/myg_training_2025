@@ -1,0 +1,4 @@
+project.manifest = variants/lap/manifest.xml
+project.typecheck = 0
+base.sourcePath = source;variants/lap
+base.resourcePath = resources;variants/lap/resources

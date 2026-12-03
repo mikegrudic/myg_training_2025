@@ -1,0 +1,4 @@
+project.manifest = variants/run/manifest.xml
+project.typecheck = 0
+base.sourcePath = source;variants/run
+base.resourcePath = resources;variants/run/resources

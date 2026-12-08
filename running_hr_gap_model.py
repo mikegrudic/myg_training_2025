@@ -42,7 +42,7 @@ from scipy.optimize import least_squares
 
 sys.path.insert(0, "gap_datafield/reference")
 sys.path.insert(0, "gap_calculator")
-from gap_model import factor as garmin_factor  # noqa: E402
+from gap_model import garmin as garmin_factor  # noqa: E402
 from elevation_profile import _minetti_gap_factor, _strava_gap_factor  # noqa: E402
 
 DAYS = 91

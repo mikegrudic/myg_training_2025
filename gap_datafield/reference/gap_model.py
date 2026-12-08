@@ -15,18 +15,22 @@ when a lap ends goes to the run at the last known grade.
 """
 
 # Garmin's GAP factor on a 1%-grade grid from G0. Fit to the per-second GAP
-# speed an Enduro 3 records (undocumented FIT record field 140, mm/s) over 136
-# runs: per-1%-bin medians of GAP speed / speed on steady-grade seconds, fit
-# with a quintic weighted by each bin's bootstrap-over-runs standard error, and
-# tabulated over the range of the bins (fit_garmin_curve.py regenerates it).
-# Past the ends, factor() extrapolates linearly.
+# speed an Enduro 3 records (undocumented FIT record field 140, mm/s) over 137
+# runs: per-1%-bin medians of GAP speed / speed on steady-grade seconds,
+# smoothed by a spline weighted by each bin's bootstrap-over-runs standard
+# error, and tabulated over the range of the bins (fit_garmin_curve.py
+# regenerates it). Past +14 %, too few steady seconds to bin: garmin() rises by
+# TAIL_SLOPE per % up to CAP and is flat beyond, fitted to each run's total GAP
+# distance. factor() extrapolates linearly.
 G0 = -24.0
 F = [
-    1.0370, 1.0157, 0.9955, 0.9767, 0.9594, 0.9439, 0.9303, 0.9186, 0.9089, 0.9012,
-    0.8954, 0.8916, 0.8896, 0.8895, 0.8910, 0.8943, 0.8991, 0.9056, 0.9136, 0.9232,
-    0.9345, 0.9475, 0.9625, 0.9795, 0.9989, 1.0210, 1.0462, 1.0750, 1.1080, 1.1458,
-    1.1892, 1.2391, 1.2965, 1.3623, 1.4380, 1.5247, 1.6241, 1.7377, 1.8673,
+    1.0335, 1.0119, 0.9920, 0.9739, 0.9575, 0.9428, 0.9300, 0.9188, 0.9094, 0.9018,
+    0.8959, 0.8919, 0.8895, 0.8890, 0.8902, 0.8932, 0.8980, 0.9046, 0.9130, 0.9232,
+    0.9352, 0.9489, 0.9642, 0.9809, 0.9991, 1.0203, 1.0459, 1.0753, 1.1076, 1.1433,
+    1.1878, 1.2403, 1.3027, 1.3777, 1.4659, 1.5595, 1.6493, 1.7299, 1.7968,
 ]
+TAIL_SLOPE = 0.1014  # factor per % grade above the table
+CAP = 25.0  # % grade past which Garmin's factor stops rising
 
 
 def factor(grade_pct):
@@ -39,6 +43,14 @@ def factor(grade_pct):
         return F[n - 1] + (F[n - 1] - F[n - 2]) * (u - (n - 1))
     i = int(u)
     return F[i] + (F[i + 1] - F[i]) * (u - i)
+
+
+def garmin(grade_pct):
+    """Garmin's factor: the table, its first segment carried on downhill, and the fitted tail uphill (see F)."""
+    g1 = G0 + len(F) - 1
+    if grade_pct > g1:
+        return F[-1] + TAIL_SLOPE * (min(grade_pct, CAP) - g1)
+    return factor(grade_pct)
 
 
 class GapModel:

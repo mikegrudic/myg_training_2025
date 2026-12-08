@@ -1,0 +1,59 @@
+"""Checks of gap_model.GapModel on synthetic climbs.
+
+    python reference/test_gap_model.py    (or pytest)
+"""
+
+from gap_model import GapModel
+
+SPEED = 3.0  # m/s
+GRADE = 10.0  # %
+
+
+def climb(n=300, jump_at=None, jump_m=0.0):
+    """(timer_ms, distance, altitude) at 1 Hz up a steady climb, with distance jumping by jump_m at jump_at."""
+    out = []
+    for k in range(n):
+        d = SPEED * k + (jump_m if jump_at is not None and k >= jump_at else 0.0)
+        out.append((1000 * k, 1000.0 + d, 100.0 + SPEED * k * GRADE / 100))
+    return out
+
+
+def replay(samples, at):
+    """{k: (lap, roll, run, grade)} after each update index k in at."""
+    m = GapModel()
+    got = {}
+    for k, (t, d, a) in enumerate(samples):
+        m.update(t, d, a)
+        if k in at:
+            got[k] = (m.lap_speed(), m.roll_speed(), m.run_speed(), m.grade)
+    return got
+
+
+def rel(a, b):
+    return abs(a / b - 1)
+
+
+def test_distance_jump_dropped():
+    """A GPS distance jump faster than any runner is left out of GAP and of the grade fit."""
+    at = {165, 175, 299}
+    clean = replay(climb(), at)
+    jumped = replay(climb(jump_at=150, jump_m=40.0), at)
+    for k in at:
+        for name, c, j in zip(("lap", "roll", "run"), clean[k][:3], jumped[k][:3]):
+            assert rel(j, c) < 2e-3, (k, name, j, c)
+    assert abs(jumped[175][3] - GRADE) < 0.2, jumped[175][3]
+
+
+def test_fast_running_kept():
+    """A 10 m/s second is plausible and counts."""
+    at = {200}
+    steady = replay(climb(), at)
+    surge = replay(climb(jump_at=150, jump_m=7.0), at)  # one second at 10 m/s
+    assert surge[200][0] > steady[200][0] * 1.005, (surge[200][0], steady[200][0])
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

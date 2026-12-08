@@ -8,7 +8,9 @@ over a trailing distance window that never reaches back past the last lap
 press, so repeats don't mix in the turnaround or the jog back down. Altitude from
 the first SETTLE_SEC of a lap is ignored, since barometric lag carries the
 turnaround into it; distance covered before the window spans MIN_SPAN_M is
-held and credited at the first grade estimate.
+held and credited at the first grade estimate. A second faster than MAX_SPEED
+is a GPS jump: that second is left out entirely, from GAP and from the
+altitude-vs-distance points the grade is fitted on.
 
 Run GAP accumulates everything credited to any lap. Distance still pending
 when a lap ends goes to the run at the last known grade.
@@ -21,7 +23,9 @@ when a lap ends goes to the run at the last known grade.
 # error, and tabulated over the range of the bins (fit_garmin_curve.py
 # regenerates it). Past +14 %, too few steady seconds to bin: garmin() rises by
 # TAIL_SLOPE per % up to CAP and is flat beyond, fitted to each run's total GAP
-# distance. factor() extrapolates linearly.
+# distance. factor() extrapolates any table linearly. This is the default curve
+# here; the watch uses the road and trail tables that ../update_curves.py
+# writes to gap_curves.py and ../source/GapCurves.mc.
 G0 = -24.0
 F = [
     1.0335, 1.0119, 0.9920, 0.9739, 0.9575, 0.9428, 0.9300, 0.9188, 0.9094, 0.9018,
@@ -33,16 +37,16 @@ TAIL_SLOPE = 0.1014  # factor per % grade above the table
 CAP = 25.0  # % grade past which Garmin's factor stops rising
 
 
-def factor(grade_pct):
-    """Linear interpolation on the grid, linear extrapolation past its ends."""
-    u = grade_pct - G0
-    n = len(F)
+def factor(grade_pct, f=F, g0=G0):
+    """Linear interpolation on table f (1 %-grade grid from g0), linear extrapolation past its ends."""
+    u = grade_pct - g0
+    n = len(f)
     if u <= 0:
-        return F[0] + (F[1] - F[0]) * u
+        return f[0] + (f[1] - f[0]) * u
     if u >= n - 1:
-        return F[n - 1] + (F[n - 1] - F[n - 2]) * (u - (n - 1))
+        return f[n - 1] + (f[n - 1] - f[n - 2]) * (u - (n - 1))
     i = int(u)
-    return F[i] + (F[i + 1] - F[i]) * (u - i)
+    return f[i] + (f[i + 1] - f[i]) * (u - i)
 
 
 def garmin(grade_pct):
@@ -54,16 +58,18 @@ def garmin(grade_pct):
 
 
 class GapModel:
-    GRADE_WINDOW_M = 50.0
-    MIN_SPAN_M = 35.0
+    GRADE_WINDOW_M = 30.0
+    MIN_SPAN_M = 21.0
     SETTLE_SEC = 10.0
     MIN_STEP_M = 1.0  # don't stack grade samples while standing still
     MAX_GRADE = 40.0
+    MAX_SPEED = 12.5  # m/s, faster than any runner
     ROLL_SEC = 30.0
     BUF = 64  # > GRADE_WINDOW_M / MIN_STEP_M
     ROLL_BUF = 128  # > ROLL_SEC at 1 Hz
 
-    def __init__(self, grade_window_m=None, min_span_m=None, roll_sec=None, settle_sec=None):
+    def __init__(self, grade_window_m=None, min_span_m=None, roll_sec=None, settle_sec=None, curve=F, curve_g0=G0):
+        self.curve, self.curve_g0 = curve, curve_g0  # grade-factor table, as for factor()
         if grade_window_m is not None:
             self.GRADE_WINDOW_M = grade_window_m
         if min_span_m is not None:
@@ -82,6 +88,9 @@ class GapModel:
         self.has_last = False
         self.last_t = 0
         self.last_d = 0.0
+        self.last_a = 0.0
+        self.skip_d = 0.0  # distance and climb left out by the jump check
+        self.skip_a = 0.0
         self.run_t = 0.0
         self.run_e = 0.0
         self.last_grade = None
@@ -93,7 +102,7 @@ class GapModel:
         if self.pend_t > 0:
             g = 0.0 if self.last_grade is None else self.last_grade
             self.run_t += self.pend_t
-            self.run_e += self.pend_d * factor(g)
+            self.run_e += self.pend_d * factor(g, self.curve, self.curve_g0)
         self.lap_t = 0.0
         self.lap_e = 0.0
         self.pend_t = 0.0
@@ -110,14 +119,21 @@ class GapModel:
             return
         if not self.has_last:
             self.has_last = True
-            self.last_t, self.last_d = timer_ms, dist
+            self.last_t, self.last_d, self.last_a = timer_ms, dist, alt
             return
         dt = (timer_ms - self.last_t) / 1000.0
         dd = max(dist - self.last_d, 0.0)
-        self.last_t, self.last_d = timer_ms, dist
+        da = alt - self.last_a
+        self.last_t, self.last_d, self.last_a = timer_ms, dist, alt
         if dt <= 0:
             return  # timer stopped
         self.since_lap += dt
+        if dd > self.MAX_SPEED * dt:
+            self.skip_d += dd
+            self.skip_a += da
+            return
+        dist -= self.skip_d
+        alt -= self.skip_a
 
         if self.since_lap >= self.SETTLE_SEC:
             newest = self.buf_d[(self.buf_head - 1) % self.BUF]
@@ -132,7 +148,7 @@ class GapModel:
         self.grade = g
         self.last_grade = g
         t = self.pend_t + dt
-        e = (self.pend_d + dd) * factor(g)
+        e = (self.pend_d + dd) * factor(g, self.curve, self.curve_g0)
         self.pend_t = 0.0
         self.pend_d = 0.0
         self.lap_t += t

@@ -8,47 +8,45 @@
 // since barometric lag carries the turnaround into it; distance covered
 // before the window spans MIN_SPAN_M is held and credited at the first grade
 // estimate. Run GAP accumulates everything credited to any lap; distance still
-// pending when a lap ends goes to the run at the last known grade.
+// pending when a lap ends goes to the run at the last known grade. A second
+// faster than MAX_SPEED is a GPS jump: that second is left out entirely, from
+// GAP and from the altitude-vs-distance points the grade is fitted on.
 
-const GRADE_WINDOW_M = 50.0;
-const MIN_SPAN_M = 35.0;
+const GRADE_WINDOW_M = 30.0;
+const MIN_SPAN_M = 21.0;
 const SETTLE_SEC = 10.0;
 const MIN_STEP_M = 1.0;   // don't stack grade samples while standing still
 const MAX_GRADE = 40.0;
+const MAX_SPEED = 12.5;   // m/s, faster than any runner
 const ROLL_SEC = 30.0;
 const BUF = 64;           // > GRADE_WINDOW_M / MIN_STEP_M
 const ROLL_BUF = 128;     // > ROLL_SEC at 1 Hz
 
-// Garmin's GAP factor on a 1%-grade grid starting at GAP_G0; see
-// reference/gap_model.py for where it comes from.
-const GAP_G0 = -24.0;
-const GAP_F = [
-    1.0370, 1.0157, 0.9955, 0.9767, 0.9594, 0.9439, 0.9303, 0.9186, 0.9089, 0.9012,
-    0.8954, 0.8916, 0.8896, 0.8895, 0.8910, 0.8943, 0.8991, 0.9056, 0.9136, 0.9232,
-    0.9345, 0.9475, 0.9625, 0.9795, 0.9989, 1.0210, 1.0462, 1.0750, 1.1080, 1.1458,
-    1.1892, 1.2391, 1.2965, 1.3623, 1.4380, 1.5247, 1.6241, 1.7377, 1.8673
-];
-
-// Linear interpolation on the grid, linear extrapolation past its ends.
-function gapFactor(gradePct) {
-    var u = gradePct - GAP_G0;
-    var n = GAP_F.size();
+// Linear interpolation on a table f from GapCurves.mc (1%-grade grid starting
+// at CURVE_G0), linear extrapolation past its ends.
+function gapFactor(gradePct, f) {
+    var u = gradePct - CURVE_G0;
+    var n = f.size();
     if (u <= 0) {
-        return GAP_F[0] + (GAP_F[1] - GAP_F[0]) * u;
+        return f[0] + (f[1] - f[0]) * u;
     }
     if (u >= n - 1) {
-        return GAP_F[n - 1] + (GAP_F[n - 1] - GAP_F[n - 2]) * (u - (n - 1));
+        return f[n - 1] + (f[n - 1] - f[n - 2]) * (u - (n - 1));
     }
     var i = u.toNumber();
-    return GAP_F[i] + (GAP_F[i + 1] - GAP_F[i]) * (u - i);
+    return f[i] + (f[i + 1] - f[i]) * (u - i);
 }
 
 class GapModel {
     var grade = null;   // percent; null until the first estimate in a lap
+    var curve;          // grade-factor table: ROAD_F or TRAIL_F
 
     private var _hasLast = false;
     private var _lastT = 0;
     private var _lastD = 0.0;
+    private var _lastA = 0.0;
+    private var _skipD = 0.0;   // distance and climb left out by the jump check
+    private var _skipA = 0.0;
 
     private var _lapT = 0.0;
     private var _lapE = 0.0;
@@ -70,7 +68,8 @@ class GapModel {
     private var _rollHead = 0;
     private var _rollN = 0;
 
-    function initialize() {
+    function initialize(f) {
+        curve = f;
         _bufD = new [BUF];
         _bufA = new [BUF];
         _rollT = new [ROLL_BUF];
@@ -82,6 +81,9 @@ class GapModel {
         _hasLast = false;
         _lastT = 0;
         _lastD = 0.0;
+        _lastA = 0.0;
+        _skipD = 0.0;
+        _skipA = 0.0;
         _runT = 0.0;
         _runE = 0.0;
         _lastGrade = null;
@@ -94,7 +96,7 @@ class GapModel {
         if (_pendT > 0) {
             var g = _lastGrade == null ? 0.0 : _lastGrade;
             _runT += _pendT;
-            _runE += _pendD * gapFactor(g);
+            _runE += _pendD * gapFactor(g, curve);
         }
         _lapT = 0.0;
         _lapE = 0.0;
@@ -117,6 +119,7 @@ class GapModel {
             _hasLast = true;
             _lastT = timerMs;
             _lastD = dist;
+            _lastA = alt;
             return;
         }
         var dt = (timerMs - _lastT) / 1000.0;
@@ -124,12 +127,21 @@ class GapModel {
         if (dd < 0) {
             dd = 0.0;
         }
+        var da = alt - _lastA;
         _lastT = timerMs;
         _lastD = dist;
+        _lastA = alt;
         if (dt <= 0) {
             return;  // timer stopped
         }
         _sinceLap += dt;
+        if (dd > MAX_SPEED * dt) {
+            _skipD += dd;
+            _skipA += da;
+            return;
+        }
+        dist -= _skipD;
+        alt -= _skipA;
 
         if (_sinceLap >= SETTLE_SEC) {
             if (_bufN == 0 || dist - _bufD[(_bufHead - 1 + BUF) % BUF] >= MIN_STEP_M) {
@@ -146,7 +158,7 @@ class GapModel {
         grade = g;
         _lastGrade = g;
         var t = _pendT + dt;
-        var e = (_pendD + dd) * gapFactor(g);
+        var e = (_pendD + dd) * gapFactor(g, curve);
         _pendT = 0.0;
         _pendD = 0.0;
         _lapT += t;

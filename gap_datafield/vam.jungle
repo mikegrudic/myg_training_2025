@@ -1,0 +1,4 @@
+project.manifest = variants/vam/manifest.xml
+project.typecheck = 0
+base.sourcePath = variants/vam
+base.resourcePath = resources;variants/vam/resources

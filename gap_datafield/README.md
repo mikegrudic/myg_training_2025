@@ -8,6 +8,13 @@ bottom and at the top.
 All four run the same model (`source/GapModel.mc`); `variants/<name>/` holds
 each one's mode, name and manifest (own app ID).
 
+A fifth field, **Lap Vert Speed** (`variants/vam/`, its own code, no GAP
+model), shows lap-average vertical speed: altitude change since the lap began
+over timer time since then, in m/h or ft/h following the watch's elevation
+units, negative going down. It reads `--` for the first 20 s of each lap and
+records nothing to the FIT file (lap ascent, descent and time are already in
+the lap messages). It works in any activity profile.
+
 - Reads `--` for roughly the first 20 s of each lap. Altitude from the first
   10 s is ignored (barometric lag would carry the turnaround into the grade),
   and the first estimate needs a 21 m span. That distance is credited once the
@@ -119,7 +126,7 @@ the simulator open (`connectiq`):
    then download the current SDK and the Enduro 3 device.
 2. Generate a developer key once:
    `openssl genrsa -out developer_key.pem 4096 && openssl pkcs8 -topk8 -inform PEM -outform DER -in developer_key.pem -out developer_key.der -nocrypt`
-3. Build all four: `./build.sh` (writes `bin/Gap_{lap,run,roll,grade}.prg`).
+3. Build all five: `./build.sh` (writes `bin/Gap_{lap,run,roll,grade,vam}.prg`).
    After `update_curves.py`, rebuild and copy `Gap_lap`, `Gap_run` and
    `Gap_roll` again; Grade doesn't use the curves.
 4. Simulator: run `connectiq`, then `monkeydo bin/Gap_lap.prg enduro3`. FIT

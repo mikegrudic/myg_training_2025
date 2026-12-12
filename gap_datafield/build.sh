@@ -8,6 +8,6 @@ if ! command -v monkeyc >/dev/null 2>&1; then
     [ -f "$cfg" ] || { echo "monkeyc not found: put the SDK's bin on PATH, or pick an SDK in the SDK Manager" >&2; exit 1; }
     PATH="$(cat "$cfg")bin:$PATH"
 fi
-for v in lap run roll grade; do
+for v in lap run roll grade vam; do
     monkeyc -d enduro3 -f $v.jungle -o bin/Gap_$v.prg -y developer_key.der -w
 done

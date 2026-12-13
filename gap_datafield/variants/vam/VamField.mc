@@ -23,6 +23,9 @@ class VamField extends WatchUi.SimpleDataField {
     private var _unitM;
     private var _t0;
     private var _a0;
+    private var _preA;   // last altitude before the timer started, for the log
+    private var _n = 0;  // updates since the lap began, for the log
+    const LOG_N = 120;
 
     function initialize() {
         SimpleDataField.initialize();
@@ -37,18 +40,30 @@ class VamField extends WatchUi.SimpleDataField {
         if (t == null || a == null) {
             return "--";
         }
-        // Before the timer starts (t == 0) the start point follows the watch,
-        // so the first lap begins at the altitude where the timer started.
-        if (_t0 == null || t == 0) {
-            _t0 = t;
-            _a0 = a;
-        }
-        var dt = t - _t0;
-        if (dt < MIN_LAP_MS) {
+        // The first lap starts at the first reading with the timer running, not
+        // the last one before: pre-start altitude can differ from the activity's.
+        if (t == 0) {
+            _t0 = null;
+            _preA = a;
             return "--";
         }
-        var v = (a - _a0) / _unitM * 3600000.0 / dt;
-        return v.format("%.0f");
+        if (_t0 == null) {
+            _t0 = t;
+            _a0 = a;
+            _n = 0;
+            System.println("start timer=" + t + " alt=" + a + " prestart_alt=" + _preA);
+        }
+        var dt = t - _t0;
+        var s = "--";
+        if (dt >= MIN_LAP_MS) {
+            s = ((a - _a0) / _unitM * 3600000.0 / dt).format("%.0f");
+        }
+        // Log the start of each lap, where the value is most fragile.
+        _n += 1;
+        if (_n <= LOG_N && _n % 5 == 0) {
+            System.println("t=" + t + " lap_dt=" + dt + " alt=" + a + " lap_alt0=" + _a0 + " shown=" + s);
+        }
+        return s;
     }
 
     function onTimerLap() {
@@ -57,6 +72,8 @@ class VamField extends WatchUi.SimpleDataField {
         if (info != null && info.timerTime != null && info.altitude != null) {
             _t0 = info.timerTime;
             _a0 = info.altitude;
+            _n = 0;
+            System.println("lap timer=" + _t0 + " alt=" + _a0);
         } else {
             _t0 = null;
         }

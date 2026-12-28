@@ -4,11 +4,14 @@ Connect IQ simulator.
 
 Grade-adjusted distance is accumulated as sum(f(grade) * dd); GAP speed is that
 divided by timer time. Grade is a least-squares slope of altitude vs distance
-over a trailing distance window that never reaches back past the last lap
-press, so repeats don't mix in the turnaround or the jog back down. Altitude from
-the first SETTLE_SEC of a lap is ignored, since barometric lag carries the
-turnaround into it; distance covered before the window spans MIN_SPAN_M is
-held and credited at the first grade estimate. A second faster than MAX_SPEED
+over a trailing distance window. A lap pressed on gentle ground (the last
+KEEP_WINDOW_M fitted within +-KEEP_GRADE %) keeps the points before the press,
+so a short lap such as a stride has a grade from its start. Otherwise the
+window never reaches back past the press, so repeats don't mix in the
+turnaround or the jog back down: altitude from the first SETTLE_SEC of the lap
+is ignored, since barometric lag carries the turnaround into it, and distance
+covered before the window spans MIN_SPAN_M is held and credited at the first
+grade estimate. A second faster than MAX_SPEED
 is a GPS jump: that second is left out entirely, from GAP and from the
 altitude-vs-distance points the grade is fitted on.
 
@@ -65,11 +68,19 @@ class GapModel:
     MAX_GRADE = 40.0
     MAX_SPEED = 12.5  # m/s, faster than any runner
     ROLL_SEC = 30.0
-    BUF = 64  # > GRADE_WINDOW_M / MIN_STEP_M
+    BUF = 64  # > KEEP_WINDOW_M / MIN_STEP_M
     ROLL_BUF = 128  # > ROLL_SEC at 1 Hz
+    # A lap pressed on gentle ground (no turnaround to keep out) keeps the grade points before the press: the last
+    # KEEP_WINDOW_M, spanning at least KEEP_SPAN_M, fitted within +-KEEP_GRADE %.
+    KEEP_GRADE = 2.0
+    KEEP_WINDOW_M = 60.0
+    KEEP_SPAN_M = 40.0
 
-    def __init__(self, grade_window_m=None, min_span_m=None, roll_sec=None, settle_sec=None, curve=F, curve_g0=G0):
+    def __init__(self, grade_window_m=None, min_span_m=None, roll_sec=None, settle_sec=None, curve=F, curve_g0=G0,
+                 keep_grade=None):
         self.curve, self.curve_g0 = curve, curve_g0  # grade-factor table, as for factor()
+        if keep_grade is not None:  # negative: never keep
+            self.KEEP_GRADE = keep_grade
         if grade_window_m is not None:
             self.GRADE_WINDOW_M = grade_window_m
         if min_span_m is not None:
@@ -96,6 +107,8 @@ class GapModel:
         self.last_grade = None
         self.pend_t = 0.0
         self.pend_d = 0.0
+        self.buf_head = 0  # index of the next write
+        self.buf_n = 0
         self.lap()
 
     def lap(self):
@@ -107,12 +120,18 @@ class GapModel:
         self.lap_e = 0.0
         self.pend_t = 0.0
         self.pend_d = 0.0
-        self.since_lap = 0.0
-        self.grade = None
-        self.buf_head = 0  # index of the next write
-        self.buf_n = 0
         self.roll_head = 0
         self.roll_n = 0
+        g = None
+        if self.buf_n > 0:
+            g = self._slope(self.buf_d[(self.buf_head - 1) % self.BUF], self.KEEP_WINDOW_M, self.KEEP_SPAN_M)
+        if g is not None and abs(g) <= self.KEEP_GRADE:
+            self.since_lap = self.SETTLE_SEC  # nothing to settle: points go on from the press
+            return
+        self.since_lap = 0.0
+        self.grade = None
+        self.buf_head = 0
+        self.buf_n = 0
 
     def update(self, timer_ms, dist, alt):
         if timer_ms is None or dist is None or alt is None:
@@ -167,7 +186,11 @@ class GapModel:
         self.buf_n = min(self.buf_n + 1, self.BUF)
 
     def _fit_grade(self, dnow):
-        lo = dnow - self.GRADE_WINDOW_M
+        return self._slope(dnow, self.GRADE_WINDOW_M, self.MIN_SPAN_M)
+
+    def _slope(self, dnow, window_m, min_span_m):
+        """Grade (%) fitted to the points within window_m before dnow, or None if they span less than min_span_m."""
+        lo = dnow - window_m
         n = 0
         sd = sa = 0.0
         dmin = dnow
@@ -180,7 +203,7 @@ class GapModel:
             sd += d
             sa += self.buf_a[i]
             dmin = d
-        if n < 3 or dnow - dmin < self.MIN_SPAN_M:
+        if n < 3 or dnow - dmin < min_span_m:
             return None
         md, ma = sd / n, sa / n
         sdd = sda = 0.0

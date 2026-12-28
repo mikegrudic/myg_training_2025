@@ -3,7 +3,7 @@
     python reference/test_gap_model.py    (or pytest)
 """
 
-from gap_model import GapModel
+from gap_model import GapModel, factor
 
 SPEED = 3.0  # m/s
 GRADE = 10.0  # %
@@ -50,6 +50,41 @@ def test_fast_running_kept():
     steady = replay(climb(), at)
     surge = replay(climb(jump_at=150, jump_m=7.0), at)  # one second at 10 m/s
     assert surge[200][0] > steady[200][0] * 1.005, (surge[200][0], steady[200][0])
+
+
+def flat_then(grade, n_before=60, n_after=20, speed=SPEED):
+    """1 Hz samples: n_before s on a steady grade, a lap press, then n_after s at 5 m/s on the same grade."""
+    out, d = [], 1000.0
+    for k in range(n_before + n_after):
+        d += speed if k < n_before else 5.0
+        out.append((1000 * k, d, 100.0 + (d - 1000.0) * grade / 100))
+    return out, n_before
+
+
+def lap_after(samples, press, at):
+    m = GapModel()
+    for k, (t, d, a) in enumerate(samples):
+        if k == press:
+            m.lap()
+        m.update(t, d, a)
+        if k == at:
+            return m.lap_speed(), m.grade
+    return None, None
+
+
+def test_gentle_lap_keeps_its_grade():
+    """A lap pressed on flat ground has a GAP from its first second, at the curve's flat-ground factor."""
+    samples, press = flat_then(0.0)
+    lap, grade = lap_after(samples, press, press + 2)
+    assert lap is not None and abs(lap / (5.0 * factor(0.0)) - 1) < 1e-6, lap
+    assert abs(grade) < 1e-6, grade
+
+
+def test_steep_lap_starts_afresh():
+    """A lap pressed on a climb (a repeat's turnaround) waits for its own grade points, as before."""
+    samples, press = flat_then(GRADE)
+    lap, grade = lap_after(samples, press, press + 5)
+    assert lap is None and grade is None, (lap, grade)
 
 
 if __name__ == "__main__":

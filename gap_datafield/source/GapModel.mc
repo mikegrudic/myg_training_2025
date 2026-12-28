@@ -3,10 +3,13 @@
 //
 // Grade-adjusted distance is accumulated as sum(f(grade) * dd); GAP speed is
 // that divided by timer time. Grade is a least-squares slope of altitude vs
-// distance over a trailing distance window that never reaches back past the
-// last lap press. Altitude from the first SETTLE_SEC of a lap is ignored,
-// since barometric lag carries the turnaround into it; distance covered
-// before the window spans MIN_SPAN_M is held and credited at the first grade
+// distance over a trailing distance window. A lap pressed on gentle ground (the
+// last KEEP_WINDOW_M fitted within +-KEEP_GRADE %) keeps the points before the
+// press, so a short lap such as a stride has a grade from its start. Otherwise
+// the window never reaches back past the press, so repeats don't mix in the
+// turnaround: altitude from the first SETTLE_SEC of the lap is ignored, since
+// barometric lag carries the turnaround into it, and distance covered before
+// the window spans MIN_SPAN_M is held and credited at the first grade
 // estimate. Run GAP accumulates everything credited to any lap; distance still
 // pending when a lap ends goes to the run at the last known grade. A second
 // faster than MAX_SPEED is a GPS jump: that second is left out entirely, from
@@ -19,8 +22,11 @@ const MIN_STEP_M = 1.0;   // don't stack grade samples while standing still
 const MAX_GRADE = 40.0;
 const MAX_SPEED = 12.5;   // m/s, faster than any runner
 const ROLL_SEC = 30.0;
-const BUF = 64;           // > GRADE_WINDOW_M / MIN_STEP_M
+const BUF = 64;           // > KEEP_WINDOW_M / MIN_STEP_M
 const ROLL_BUF = 128;     // > ROLL_SEC at 1 Hz
+const KEEP_GRADE = 2.0;
+const KEEP_WINDOW_M = 60.0;
+const KEEP_SPAN_M = 40.0;
 
 // Linear interpolation on a table f from GapCurves.mc (1%-grade grid starting
 // at CURVE_G0), linear extrapolation past its ends.
@@ -89,6 +95,8 @@ class GapModel {
         _lastGrade = null;
         _pendT = 0.0;
         _pendD = 0.0;
+        _bufHead = 0;
+        _bufN = 0;
         lap();
     }
 
@@ -102,12 +110,20 @@ class GapModel {
         _lapE = 0.0;
         _pendT = 0.0;
         _pendD = 0.0;
+        _rollHead = 0;
+        _rollN = 0;
+        var g = null;
+        if (_bufN > 0) {
+            g = slope(_bufD[(_bufHead - 1 + BUF) % BUF], KEEP_WINDOW_M, KEEP_SPAN_M);
+        }
+        if (g != null && g <= KEEP_GRADE && g >= -KEEP_GRADE) {
+            _sinceLap = SETTLE_SEC;  // nothing to settle: points go on from the press
+            return;
+        }
         _sinceLap = 0.0;
         grade = null;
         _bufHead = 0;
         _bufN = 0;
-        _rollHead = 0;
-        _rollN = 0;
     }
 
     // timerMs: Activity.Info.timerTime; dist: elapsedDistance (m); alt: altitude (m).
@@ -183,7 +199,12 @@ class GapModel {
     }
 
     private function fitGrade(dnow) {
-        var lo = dnow - GRADE_WINDOW_M;
+        return slope(dnow, GRADE_WINDOW_M, MIN_SPAN_M);
+    }
+
+    // Grade (%) fitted to the points within windowM before dnow, or null if they span less than minSpanM.
+    private function slope(dnow, windowM, minSpanM) {
+        var lo = dnow - windowM;
         var n = 0;
         var sd = 0.0;
         var sa = 0.0;
@@ -199,7 +220,7 @@ class GapModel {
             sa += _bufA[i];
             dmin = d;
         }
-        if (n < 3 || dnow - dmin < MIN_SPAN_M) {
+        if (n < 3 || dnow - dmin < minSpanM) {
             return null;
         }
         var md = sd / n;

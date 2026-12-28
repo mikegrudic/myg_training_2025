@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Garmin weigh-ins: sync them to a CSV, plot them, and fit a quadratic trend with intrinsic scatter over a window.
+"""Garmin weigh-ins: sync them to a CSV, estimate the level by a Kalman filter and plot it, and fit a quadratic trend
+with intrinsic scatter over a window (printed only).
 
     weight_trend.py                                   # sync, then fit the last 90 days
     weight_trend.py --days 365 --kg
@@ -294,17 +295,15 @@ def main(argv=None):
     fc_mean1, fc_one = weighin_forecast(tk, states, par, end_days, end_days + a.forecast_days)
     errs, z, n_fc = backtest(tk, yk, states, par, a.forecast_days)
 
-    lines = [f"n = {inside.sum()} weigh-ins, {lo} to {hi}",
-             f"at {t0.date()}: {theta[0]:.2f} ± {err[0]:.2f} {unit}",
-             f"linear b: {theta[1]:+.3f} ± {err[1]:.3f} {unit}/week",
-             f"quadratic c: {theta[2]:+.4f} ± {err[2]:.4f} {unit}/week²",
-             f"scatter s: {s:.2f} ± {s_err:.2f} {unit}",
-             "",
-             f"rate on {hi}: {rate:+.3f} ± {rate_err:.3f} {unit}/week",
-             "  (± too small: scatter is correlated",
-             "   from day to day)",
-             "",
-             f"level on {hi}: {fc:.1f} ± {fc_lsd:.1f} {unit}",
+    head = f"n = {inside.sum()} weigh-ins, {lo} to {hi}"
+    quad = ["quadratic trend:",
+            f"  at {t0.date()}: {theta[0]:.2f} ± {err[0]:.2f} {unit}",
+            f"  linear b: {theta[1]:+.3f} ± {err[1]:.3f} {unit}/week",
+            f"  quadratic c: {theta[2]:+.4f} ± {err[2]:.4f} {unit}/week²",
+            f"  scatter s: {s:.2f} ± {s_err:.2f} {unit}",
+            f"  rate on {hi}: {rate:+.3f} ± {rate_err:.3f} {unit}/week",
+            "  (± too small: scatter is correlated from day to day)"]
+    lines = [f"level on {hi}: {fc:.1f} ± {fc_lsd:.1f} {unit}",
              f"water on {hi}: {water_now:+.1f} ± {water_sd:.1f} {unit}",
              f"forecast {fc_day}: {fc:.1f} {unit}",
              f"  ± {fc_sd:.1f} level, ± {fc_one:.1f} one weigh-in"]
@@ -316,7 +315,7 @@ def main(argv=None):
               f"level model: drifts {np.sqrt(30 * par[0]):.1f} {unit} per 30 d,",
               f"  water {np.sqrt(par[2]):.1f} {unit} fading over {par[3]:.1f} d,",
               f"  scale scatter {np.sqrt(par[1]):.1f} {unit}"]
-    print("\n".join(lines))
+    print("\n".join([head, ""] + quad + [""] + lines))  # the plot shows the Kalman filter only
 
     import matplotlib
 
@@ -339,13 +338,6 @@ def main(argv=None):
     ax.tick_params(labelbottom=False)
     ax.plot(when[view & ~inside], w[view & ~inside], "o", ms=3, color="0.7", label="outside the window")
     ax.plot(when[inside], w[inside], "o", ms=3.5, color="k", label="weigh-ins")
-    tt = np.linspace(weeks(datetime.combine(lo, datetime.min.time(), UTC))[0], t_end, 200)
-    mean, sd = trend_at(theta, cov, tt)
-    x = [t0 + timedelta(weeks=float(v)) for v in tt]
-    ax.plot(x, mean, color="C3", lw=1.5, label="quadratic trend")
-    ax.fill_between(x, mean - sd, mean + sd, color="C3", alpha=0.3, lw=0, label="trend ±1σ")
-    ax.plot(x, mean - s, ":", x, mean + s, ":", color="C3", lw=1)
-    ax.plot([], [], ":", color="C3", label="± scatter s")
     on = lambda g: [datetime.fromtimestamp(x * 86400, UTC) for x in g]
     grid = np.arange(datetime.combine(lo, datetime.min.time(), UTC).timestamp() / 86400, end_days + 1e-6, 0.25)
     lv, lsd = level_at(tk, states, par, grid)  # as known on each day
@@ -364,7 +356,7 @@ def main(argv=None):
     axw.plot(on(grid), wu, color="C0", lw=1.2, label="water (Kalman filter)")
     axw.fill_between(on(grid), wu - wsd, wu + wsd, color="C0", alpha=0.3, lw=0, label="water ±1σ")
     axw.set_ylabel(f"water ({unit})")
-    side.text(0, 0.56, "\n".join(lines[:1] + [""] + lines[1:]), transform=side.transAxes, va="top", ha="left",
+    side.text(0, 0.6, "\n".join([head, ""] + lines), transform=side.transAxes, va="top", ha="left",
               family="monospace", fontsize=8.5)
     ax.set_ylabel(f"weight ({unit})")
     handles, labels = ax.get_legend_handles_labels()

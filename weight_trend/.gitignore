@@ -1,0 +1,5 @@
+# personal data, login token and plots: never commit
+*.csv
+*.json
+*.pdf
+*.png

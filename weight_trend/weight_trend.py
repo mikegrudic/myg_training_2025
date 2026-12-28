@@ -22,6 +22,7 @@ within TOL_DAYS of the horizon, check the model's errors.
 Sync needs the garmin_personal_api package (Mike's App's environment has it) and a Personal API key: --api-key-file
 (by default Mike's App's key, if there), else GARMIN_PERSONAL_API_KEY, else the package's default key file. The
 first sync reaches back to --since; later ones re-read the last OVERLAP_DAYS, so edits and deletions there show up.
+The CSV, the login token and the plot are written beside this script; .gitignore keeps them out of the repo.
 """
 
 import argparse
@@ -32,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-DATA_DIR = Path.home() / "garmin_weight"
+DATA_DIR = Path(__file__).resolve().parent  # data, token and plot sit beside the script, git-ignored
 APP_KEY = Path.home() / "mikes-app-data/profiles/me/secrets/garmin_api_key"
 OVERLAP_DAYS = 14
 CHUNK_DAYS = 365  # longest range per request

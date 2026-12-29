@@ -87,6 +87,27 @@ def test_steep_lap_starts_afresh():
     assert lap is None and grade is None, (lap, grade)
 
 
+
+def test_held_start_credited_at_its_net_climb():
+    """A repeat pressed at the bottom of a hill that steepens: the distance held while the first grade estimate
+    forms (it covers only the held stretch's far end) is credited at the stretch's net climb from the press."""
+    out, d, a = [], 1000.0, 100.0
+    for k in range(80):  # down at -10 %, pressing the lap at k = 40
+        if k == 40:
+            press = len(out)
+        g = -10.0 if k < 40 else (4.0 if k < 47 else 16.0)  # up: 21 m at +4 %, then +16 %
+        d += SPEED
+        a += SPEED * g / 100
+        out.append((1000 * k, d, a, g))
+    m = GapModel()
+    for k, (t, dd, aa, _) in enumerate(out):
+        if k == press:
+            m.lap()
+        m.update(t, dd, aa)
+    # each second at its own grade, the step into the press's sample included
+    truth = sum(SPEED * factor(g) for *_, g in out[press:]) / (len(out) - press)
+    assert rel(m.lap_speed(), truth) < 0.015, (m.lap_speed(), truth)
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -10,8 +10,8 @@ so a short lap such as a stride has a grade from its start. Otherwise the
 window never reaches back past the press, so repeats don't mix in the
 turnaround or the jog back down: altitude from the first SETTLE_SEC of the lap
 is ignored, since barometric lag carries the turnaround into it, and distance
-covered before the window spans MIN_SPAN_M is held and credited at the first
-grade estimate. A second faster than MAX_SPEED
+covered before the window spans MIN_SPAN_M is held, then credited at its net
+climb from the press once the window spans MIN_SPAN_M. A second faster than MAX_SPEED
 is a GPS jump: that second is left out entirely, from GAP and from the
 altitude-vs-distance points the grade is fitted on.
 
@@ -122,6 +122,9 @@ class GapModel:
         self.pend_d = 0.0
         self.roll_head = 0
         self.roll_n = 0
+        # where the lap starts, for the net climb of the distance held at its start
+        self.press_d = self.last_d - self.skip_d if self.has_last else None
+        self.press_a = self.last_a - self.skip_a if self.has_last else None
         g = None
         if self.buf_n > 0:
             g = self._slope(self.buf_d[(self.buf_head - 1) % self.BUF], self.KEEP_WINDOW_M, self.KEEP_SPAN_M)
@@ -139,6 +142,7 @@ class GapModel:
         if not self.has_last:
             self.has_last = True
             self.last_t, self.last_d, self.last_a = timer_ms, dist, alt
+            self.press_d, self.press_a = dist, alt
             return
         dt = (timer_ms - self.last_t) / 1000.0
         dd = max(dist - self.last_d, 0.0)
@@ -167,7 +171,9 @@ class GapModel:
         self.grade = g
         self.last_grade = g
         t = self.pend_t + dt
-        e = (self.pend_d + dd) * factor(g, self.curve, self.curve_g0)
+        e = dd * factor(g, self.curve, self.curve_g0)
+        if self.pend_d > 0:
+            e += self.pend_d * factor(self._held_grade(dist, alt, g), self.curve, self.curve_g0)
         self.pend_t = 0.0
         self.pend_d = 0.0
         self.lap_t += t
@@ -178,6 +184,14 @@ class GapModel:
         self.roll_e[self.roll_head] = e
         self.roll_head = (self.roll_head + 1) % self.ROLL_BUF
         self.roll_n = min(self.roll_n + 1, self.ROLL_BUF)
+
+    def _held_grade(self, dist, alt, g):
+        """Grade to credit the distance held at the lap's start at: its net climb from the press, which spans the
+        whole held stretch (the first estimate covers only its far end); g if the press is unknown or too near."""
+        if self.press_d is None or dist - self.press_d < self.MIN_SPAN_M:
+            return g
+        net = 100.0 * (alt - self.press_a) / (dist - self.press_d)
+        return max(-self.MAX_GRADE, min(self.MAX_GRADE, net))
 
     def _push(self, d, a):
         self.buf_d[self.buf_head] = d

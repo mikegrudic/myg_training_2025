@@ -9,8 +9,8 @@
 // the window never reaches back past the press, so repeats don't mix in the
 // turnaround: altitude from the first SETTLE_SEC of the lap is ignored, since
 // barometric lag carries the turnaround into it, and distance covered before
-// the window spans MIN_SPAN_M is held and credited at the first grade
-// estimate. Run GAP accumulates everything credited to any lap; distance still
+// the window spans MIN_SPAN_M is held, then credited at its net climb from the
+// press once the window spans MIN_SPAN_M. Run GAP accumulates everything credited to any lap; distance still
 // pending when a lap ends goes to the run at the last known grade. A second
 // faster than MAX_SPEED is a GPS jump: that second is left out entirely, from
 // GAP and from the altitude-vs-distance points the grade is fitted on.
@@ -59,6 +59,8 @@ class GapModel {
     private var _pendT = 0.0;
     private var _pendD = 0.0;
     private var _sinceLap = 0.0;
+    private var _pressD = null;  // where the lap starts, for the net climb of the distance held at its start
+    private var _pressA = null;
 
     private var _runT = 0.0;
     private var _runE = 0.0;
@@ -112,6 +114,8 @@ class GapModel {
         _pendD = 0.0;
         _rollHead = 0;
         _rollN = 0;
+        _pressD = _hasLast ? _lastD - _skipD : null;
+        _pressA = _hasLast ? _lastA - _skipA : null;
         var g = null;
         if (_bufN > 0) {
             g = slope(_bufD[(_bufHead - 1 + BUF) % BUF], KEEP_WINDOW_M, KEEP_SPAN_M);
@@ -136,6 +140,8 @@ class GapModel {
             _lastT = timerMs;
             _lastD = dist;
             _lastA = alt;
+            _pressD = dist;
+            _pressA = alt;
             return;
         }
         var dt = (timerMs - _lastT) / 1000.0;
@@ -174,7 +180,10 @@ class GapModel {
         grade = g;
         _lastGrade = g;
         var t = _pendT + dt;
-        var e = (_pendD + dd) * gapFactor(g, curve);
+        var e = dd * gapFactor(g, curve);
+        if (_pendD > 0) {
+            e += _pendD * gapFactor(heldGrade(dist, alt, g), curve);
+        }
         _pendT = 0.0;
         _pendD = 0.0;
         _lapT += t;
@@ -187,6 +196,23 @@ class GapModel {
         if (_rollN < ROLL_BUF) {
             _rollN += 1;
         }
+    }
+
+    // Grade to credit the distance held at the lap's start at: its net climb
+    // from the press, which spans the whole held stretch (the first estimate
+    // covers only its far end); g if the press is unknown or too near.
+    private function heldGrade(dist, alt, g) {
+        if (_pressD == null || dist - _pressD < MIN_SPAN_M) {
+            return g;
+        }
+        var net = 100.0 * (alt - _pressA) / (dist - _pressD);
+        if (net > MAX_GRADE) {
+            return MAX_GRADE;
+        }
+        if (net < -MAX_GRADE) {
+            return -MAX_GRADE;
+        }
+        return net;
     }
 
     private function push(d, a) {

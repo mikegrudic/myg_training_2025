@@ -1,0 +1,12 @@
+# [LABEL=]DID[,DID...][@LAT,LON]; DID = any year's UltraSignup results did
+Jigger Johnson 100=130607
+Jigger Johnson 50=130608
+Worlds End 100K=31450,33284,39486,58177,68789,79837,86071,95213,105286,117080,129603,140136   # pages don't link other years
+Twisted Branch 100K=129708
+Cruel Jewel 100=128792
+Cruel Jewel 50=128793,85305      # 2018 and 2021 results are listed under the 100's event
+Georgia Jewel 100=133496
+Georgia Jewel 50=99402
+Virgil Crest 100=135280
+Virgil Crest 50=135281
+# Eastern States 100=142607     # UltraSignup returns no results for any year (finishers are on RunSignup)

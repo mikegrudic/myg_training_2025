@@ -1,1 +1,5 @@
 max_gain_runs/
+
+# Superseded by ~/code/hrmodel (local copies only)
+running_hr_gap_model.py
+cycling_hr_power_model.py

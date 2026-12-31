@@ -87,6 +87,13 @@ class GapField extends WatchUi.SimpleDataField {
         _model.lap();
     }
 
+    // In a workout, a step that ends (by the lap key or its own duration) starts
+    // a new lap without calling onTimerLap. lap() twice in a row is harmless.
+    function onWorkoutStepComplete() {
+        log("step");
+        _model.lap();
+    }
+
     function onTimerReset() {
         log("reset");
         _model.reset();

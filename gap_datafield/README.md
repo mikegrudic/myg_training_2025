@@ -15,6 +15,8 @@ units, negative going down. It reads `--` for the first 20 s of each lap and
 records nothing to the FIT file (lap ascent, descent and time are already in
 the lap messages). It works in any activity profile.
 
+- In a workout, each step that ends (by the lap key or its own duration)
+  starts a new lap, as it does in the watch's own lap messages.
 - A lap pressed on gentle ground (the last 60 m within ±2%, as for strides on
   the flat) keeps the grade points from before the press, so it has a GAP from
   its first second. On steeper ground, such as the turnaround of a hill repeat,
